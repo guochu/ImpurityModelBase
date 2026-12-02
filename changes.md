@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Added: `BoundaryDriving` supports BCS baths (left/right same family)
+
+`BoundaryDriving` previously restricted both baths to `AbstractDiscreteNormalBath`. The
+struct now accepts `AbstractDiscreteBCSBath` as well; the left and right baths must be of
+the same family (both normal or both BCS — mixed combinations throw `MethodError`), and
+BCS baths must have `μ = 0` (`ArgumentError`), mirroring `Toulouse`.
+
+For BCS baths the fermion modes are doubled into particle/hole branches following the
+`Toulouse`/BCS-bath conventions: the system occupies sites `1:2L` (the `L` particle-branch
+bands followed by their hole-branch copies, both carrying `hsys`), each bath frequency
+occupies the two sites `(2k-1, 2k)` with the pairing `-Δ` between them; the system
+particle branch couples to the bath particle modes and the hole branch to the hole modes.
+`hamiltonian` returns a `GenericQuadraticHamiltonian`; `cmatrix`, `thermocdm` and
+`separablecdm` return the Bogoliubov-de Gennes doubled form of size `2·num_sites(m)` (see
+`bcs_cmatrix`). The current operators act on both branch contacts; their operator matrix
+is over the model sites `1:num_sites(m)` and contracts with the particle-branch block of
+the BdG cdm.
+
+For BCS baths `fermionicseparabledm(m, sysdm)` initializes BOTH system copies in
+`sysdm`; `sysdm` should be number conserving (vanishing one-point functions), so that the
+dm and `separablecdm` describe the same quadratic observables — the cdm formalism cannot
+encode cross-copy one-point correlations.
+
+All normal-bath behavior is unchanged (the `NormalBoundaryDriving` /
+`BCSBoundaryDriving` aliases dispatch the two families; `eltype` / `particletype` of the
+model are now read from the fields, since the bath type parameter is a `Union` when the
+two baths have different concrete types, e.g. a BCS bath and a BCS vacuum bath). New ED
+cross-checks in `test/exactdiagonalizations/boundarydriving.jl` pin the conventions
+against full Fock-space references, including the `Δ = 0` reduction to the normal model
+and a mixed finite-β BCS / BCS-vacuum construction smoke test.
+
 ### Fixed: stale `spectrumshift` expectation aborted the test suite
 
 Commit 1b27e5e defined the discrete-family `spectrumshift` convention as ω − μ
