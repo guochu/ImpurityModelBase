@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed: stale `spectrumshift` expectation aborted the test suite
+
+Commit 1b27e5e defined the discrete-family `spectrumshift` convention as ω − μ
+(grand-canonical chemical-potential absorption) but left one stale expectation
+(`ws .+ μ`) in `test/spectrumfuncs/spectrumfuncs.jl`; a top-level testset failure aborts
+the `runtests.jl` include chain, so the suite died at the first file. The expectation now
+follows the committed convention (`ws .- μ`).
+
 ### Fixed: silent spectral-mass loss in continuous-bath discretization (precision bug)
 
 `spectrum_couplings` (and the four constructors that call it: `discretebath` /

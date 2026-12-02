@@ -51,7 +51,8 @@ end
 	@test upperbound(d) == Inf
 
 	ds = spectrumshift(d, 0.2)
-	@test frequencies(ds) ≈ ws .+ 0.2
+	# the shift follows the grand-canonical convention: frequencies move to ω − μ
+	@test frequencies(ds) ≈ ws .- 0.2
 	@test spectrumvalues(ds) ≈ fs
 
 	@test_throws DimensionMismatch DiscreteSpectrum([0.1, 0.2], [1.0])
