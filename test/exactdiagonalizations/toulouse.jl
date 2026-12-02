@@ -145,6 +145,94 @@ end
 end
 
 
+@testset "Toulouse model: currents, BCS bath" begin
+	# both branch contacts contribute (impurity particle-branch site 1 and its
+	# hole-branch copy site 2); the N×N operator matrix contracts with the
+	# particle-branch block of the BdG cdm (same conventions as the
+	# BoundaryDriving BCS currents)
+	atol = 1.0e-8
+
+	β = 10
+	t = 3.5
+
+	# μ = 0
+	dw = 1
+
+	ϵ_d = -0.5
+
+	for Δ in (0.4, 0.2 + 0.3*im)
+		b = discretebath(bcsbath(fermionicbath(semicircular(t=1), β=β), Δ=Δ), δw=dw)
+		model = Toulouse(b, ϵ_d=ϵ_d)
+		@test num_sites(model) == 6
+
+		ham = hamiltonian(model)
+		@test cmatrix(ham) ≈ cmatrix(model) atol=atol
+		h1 = fermionoperator(ham)
+		h2 = cmatrix(model)
+
+		dm = separabledm(model)
+		cdm = separablecdm(model)
+		@test generic_quadratic_obs(dm) ≈ cdm atol=atol
+
+		cache1 = eigencache(h1)
+		cache2 = eigencache(transpose(h2))
+
+		rho1 = timeevo(dm, h1, -im*t, cache1)
+		rho2_cdm = timeevo(cdm, cache2.m, im*t, cache2)
+
+		N = num_sites(model)
+		fs, ws = spectrumcouplings(b), frequencies(b)
+
+		# independent anchor: the current operator is i[H_T, X] with X the impurity
+		# number (particle) / diagonal bath energy (heat); build it from the model's
+		# own coupling terms, bypassing the −2i entry convention under test
+		ht = NormalQuadraticHamiltonian(ComplexF64, N)
+		for k in 1:length(fs)
+			tt = adaga(1, 2k+1, coeff=fs[k])
+			push!(ht, tt)
+			push!(ht, tt')
+			tt = adaga(2, 2k+2, coeff=fs[k])
+			push!(ht, tt)
+			push!(ht, tt')
+		end
+		htm = fermionoperator(ht)
+		ndot = fermiondensityoperator(N, 1) + fermiondensityoperator(N, 2)
+		hb0 = zero(ndot)
+		for k in 1:length(ws)
+			hb0 += ws[k] * (fermiondensityoperator(N, 2k+1) + fermiondensityoperator(N, 2k+2))
+		end
+
+		# equilibrium net current vanishes (μ = 0); only the real part is the
+		# physical current — the operator matrix is not Hermitian and its
+		# expectation carries an O(1) imaginary part
+		dmeq = thermodm(model)
+
+		for (fh, fc, xop, sgn) in ((particlecurrent_hamiltonian, particlecurrent_cmatrix, ndot, -1),
+								(heatcurrent_hamiltonian, heatcurrent_cmatrix, hb0, +1))
+			ob_ham = fh(model)
+			ob_cdm = fc(model)
+			@test cmatrix(ob_ham) ≈ ob_cdm atol=atol
+			ob_m = fermionoperator(ob_ham)
+
+			x = tr(ob_m * rho1)
+			y = sum(ob_cdm .* rho2_cdm[1:N, 1:N])      # particle-branch block of the BdG cdm
+			@test x ≈ y atol=atol
+
+			# ⟨i[H_T, X]⟩ is Hermitian-real; the particle current differs from it by
+			# the dot-side sign (Re J = −d⟨n₁+n₂⟩/dt), while the heat current has no
+			# d/dt reading (the pairing term does not conserve the diagonal bath
+			# energy) and equals ⟨i[H_T, H_bath⁰]⟩ directly
+			xcomm = tr(im * (htm * xop - xop * htm) * rho1)
+			@test real(x) ≈ sgn * real(xcomm) atol=atol
+			@test abs(real(x)) > 1e-3                  # driven (ϵ_d ≠ 0 level vs μ = 0 bath)
+
+			# equilibrium net current vanishes
+			@test abs(real(tr(ob_m * dmeq))) < 1e-8
+		end
+	end
+end
+
+
 @testset "Toulouse Green's functions, bosonic normal bath" begin
 	atol = 1.0e-8
 	rtol = 1.0e-2

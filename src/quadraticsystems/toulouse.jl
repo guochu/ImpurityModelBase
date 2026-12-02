@@ -424,11 +424,14 @@ end
 
 # currents
 """
-	particlecurrent_cmatrix(m::NormalToulouse)
-	heatcurrent_cmatrix(m::NormalToulouse)
+	particlecurrent_cmatrix(m::Toulouse)
+	heatcurrent_cmatrix(m::Toulouse)
 
 Return the coefficient-matrix representation of the particle/heat current operators of the
-Toulouse model (used for averages with reduced density matrices).
+Toulouse model (used for averages with reduced density matrices). For BCS baths both branch
+contacts contribute (the impurity particle-branch site 1 and its hole-branch copy site 2);
+the operator matrix is over the model sites `1:num_sites(m)`, to be contracted with the
+particle-branch block of the Bogoliubov-de Gennes cdm.
 """
 function particlecurrent_cmatrix(m::NormalToulouse)
 	N = num_sites(m)
@@ -438,8 +441,29 @@ function heatcurrent_cmatrix(m::NormalToulouse)
 	N = num_sites(m)
 	return _heatcurrent_util!(zeros(ComplexF64, N, N), m.bath, bathsites(m), 1)
 end
+function particlecurrent_cmatrix(m::BCSToulouse)
+	N = num_sites(m)
+	h = zeros(ComplexF64, N, N)
+	fs = spectrumcouplings(m.bath)
+	for k in 1:length(fs)
+		h[2k+1, 1] = -2im*fs[k]
+		h[2k+2, 2] = -2im*fs[k]
+	end
+	return h
+end
+function heatcurrent_cmatrix(m::BCSToulouse)
+	N = num_sites(m)
+	h = zeros(ComplexF64, N, N)
+	ws, fs = frequencies(m.bath), spectrumcouplings(m.bath)
+	for k in 1:length(fs)
+		h[2k+1, 1] = -2im*ws[k]*fs[k]
+		h[2k+2, 2] = -2im*ws[k]*fs[k]
+	end
+	return h
+end
 
 bathsites(m::NormalToulouse) = 2:num_sites(m)
+bathsites(m::BCSToulouse) = 3:num_sites(m)
 
 function _particlecurrent_util!(h::AbstractMatrix, b::AbstractBath, bsites, band::Int)
 	fs = spectrumcouplings(b)
@@ -458,11 +482,12 @@ function _heatcurrent_util!(h::AbstractMatrix, b::AbstractBath, bsites, band::In
 end
 
 """
-	particlecurrent_hamiltonian(m::NormalToulouse)
-	heatcurrent_hamiltonian(m::NormalToulouse)
+	particlecurrent_hamiltonian(m::Toulouse)
+	heatcurrent_hamiltonian(m::Toulouse)
 
 Return the Hamiltonian representation of the particle/heat current operators of the
-Toulouse model (used for averages with full Fock-space density matrices).
+Toulouse model (used for averages with full Fock-space density matrices); see
+`particlecurrent_cmatrix` for the BCS conventions.
 """
 function particlecurrent_hamiltonian(m::NormalToulouse)
 	h = NormalQuadraticHamiltonian(ComplexF64, num_sites(m))
@@ -471,6 +496,24 @@ end
 function heatcurrent_hamiltonian(m::NormalToulouse)
 	h = NormalQuadraticHamiltonian(ComplexF64, num_sites(m))
 	return _heatcurrent_hamiltonian_util!(h, m.bath, bathsites(m), 1)
+end
+function particlecurrent_hamiltonian(m::BCSToulouse)
+	h = NormalQuadraticHamiltonian(ComplexF64, num_sites(m))
+	fs = spectrumcouplings(m.bath)
+	for k in 1:length(fs)
+		push!(h, adaga(2k+1, 1, coeff=-2im*fs[k]))
+		push!(h, adaga(2k+2, 2, coeff=-2im*fs[k]))
+	end
+	return h
+end
+function heatcurrent_hamiltonian(m::BCSToulouse)
+	h = NormalQuadraticHamiltonian(ComplexF64, num_sites(m))
+	ws, fs = frequencies(m.bath), spectrumcouplings(m.bath)
+	for k in 1:length(fs)
+		push!(h, adaga(2k+1, 1, coeff=-2im*ws[k]*fs[k]))
+		push!(h, adaga(2k+2, 2, coeff=-2im*ws[k]*fs[k]))
+	end
+	return h
 end
 
 function _particlecurrent_hamiltonian_util!(h::AbstractHamiltonian, b::AbstractBath, bsites, band::Int)
