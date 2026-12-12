@@ -76,10 +76,13 @@ function _boson_fock_ctx(h::AbstractMatrix, d::Int; β::Real=0.0, μ::Real=0.0, 
 	end
 	ρv = ρ === nothing ? _thermal_fock_dm(H - μ * ComplexF64.(bosondensityoperator(L, d=d)), β) : ρ
 	λs, U = eigen(Hermitian(H))
-	Ut(t) = U * Diagonal(exp.(im .* λs .* t)) * U'
-	Udt(t) = U * Diagonal(exp.(-im .* λs .* t)) * U'
-	Tm(τ) = U * Diagonal(exp.(λs .* τ)) * U'
-	Tmi(τ) = U * Diagonal(exp.(-λs .* τ)) * U'
+	# the reference expressions below call the evolution operators once per pair of grid
+	# points; memoized per argument, each of them is assembled once per distinct time
+	memo(f) = (C = Dict{Real,Matrix{ComplexF64}}(); t -> get!(() -> f(t), C, t))
+	Ut = memo(t -> U * Diagonal(exp.(im .* λs .* t)) * U')      # e^{+iHt}
+	Udt = memo(t -> U * Diagonal(exp.(-im .* λs .* t)) * U')    # e^{-iHt}
+	Tm = memo(τ -> U * Diagonal(exp.(λs .* τ)) * U')            # e^{+τH}
+	Tmi = memo(τ -> U * Diagonal(exp.(-λs .* τ)) * U')          # e^{-τH}
 	return (ρ=ρv, trρ=tr(ρv), cs=cs, cds=cds, Ut=Ut, Udt=Udt, Tm=Tm, Tmi=Tmi)
 end
 
@@ -87,6 +90,12 @@ end
 _wightman(ctx, i, j, t) =
 	(_corr(ctx.ρ, ctx.Ut(t) * ctx.cs[i] * ctx.Udt(t), ctx.cds[j], ctx.trρ),
 	 _corr(ctx.ρ, ctx.cds[j], ctx.Ut(t) * ctx.cs[i] * ctx.Udt(t), ctx.trρ))
+
+# Wightman pair per time difference, evaluated once per distinct difference
+function _wightman_cache(ctx, i, j)
+	W = Dict{Real,Tuple{ComplexF64,ComplexF64}}()
+	return t -> get!(() -> _wightman(ctx, i, j, t), W, t)
+end
 
 @testset "fermionic keldysh gfs: single & two modes vs full Fock space" begin
 	tol = 1.0e-10
@@ -121,16 +130,19 @@ end
 	tol = 1.0e-9
 	ts = collect(0.0:0.2:1.2)
 	Nt = length(ts)
+	# cutoff of the two-mode case: the occupation tail of the slowest mode (ω = 1.03,
+	# n̄ = 0.048 at β = 3) is r¹² = 5e-17 for d = 12, far below the tolerance of 1e-9
 	cases = ((ComplexF64[1.2;;], 32, [(2.0, 0.0), (2.0, 0.3)]),
-			 (ComplexF64[1.1 0.25; 0.25 1.9], 16, [(3.0, 0.0)]))
+			 (ComplexF64[1.1 0.25; 0.25 1.9], 12, [(3.0, 0.0)]))
 	for (h, d, βμs) in cases
 		L = size(h, 1)
 		for (β, μ) in βμs
 			ctx = _boson_fock_ctx(h, d; β=β, μ=μ)
 			for i in 1:min(L, 2), j in unique((i, min(L, i % L + 1)))
 				gfs = freebosons_keldysh_gfs(h, ts, i, j; β=β, μ=μ)
-				Wg(t) = _wightman(ctx, i, j, t)[1]
-				Wl(t) = _wightman(ctx, i, j, t)[2]
+				W = _wightman_cache(ctx, i, j)
+				Wg(t) = W(t)[1]
+				Wl(t) = W(t)[2]
 				# stored cross blocks (bosonic lesser contour value is -i⟨b†b⟩)
 				G₊₋ = [-im * Wl(ts[a] - ts[b]) for a in 1:Nt, b in 1:Nt]
 				G₋₊ = [-im * Wg(ts[a] - ts[b]) for a in 1:Nt, b in 1:Nt]
@@ -179,15 +191,10 @@ end
 	ρmb = _boson_product_dm(n̄, d)
 	ctxb = _boson_fock_ctx(hb, d; ρ=ρmb)
 	gfsb = freebosons_keldysh_gfs(hb, Diagonal(n̄), ts, 1, 2)
-	G₊₋ = zeros(ComplexF64, Nt, Nt)
-	G₋₊ = zeros(ComplexF64, Nt, Nt)
-	for a in 1:Nt, b in 1:Nt
-		t = ts[a] - ts[b]
-		Wg = _corr(ρmb, ctxb.Ut(t) * ctxb.cs[1] * ctxb.Udt(t), ctxb.cds[2], ctxb.trρ)
-		Wl = _corr(ρmb, ctxb.cds[2], ctxb.Ut(t) * ctxb.cs[1] * ctxb.Udt(t), ctxb.trρ)
-		G₊₋[a, b] = -im * Wl
-		G₋₊[a, b] = -im * Wg
-	end
+	W = _wightman_cache(ctxb, 1, 2)
+	# bosonic lesser contour value is -i⟨b†b⟩
+	G₊₋ = [-im * W(ts[a] - ts[b])[2] for a in 1:Nt, b in 1:Nt]
+	G₋₊ = [-im * W(ts[a] - ts[b])[1] for a in 1:Nt, b in 1:Nt]
 	@test branch(gfsb, :+, :-) ≈ G₊₋ atol = tol
 	@test branch(gfsb, :-, :+) ≈ G₋₊ atol = tol
 	@test branch(gfsb, :+, :+) ≈ [a > b ? G₋₊[a, b] : G₊₋[a, b] for a in 1:Nt, b in 1:Nt] atol = tol
@@ -244,9 +251,10 @@ end
 	ts = collect(0.0:0.2:1.2)
 	Nt = length(ts)
 	# τ grid kept at ≤ β/2 so that the e^{+τε} growth of the (±,τ) blocks does
-	# not amplify the Fock truncation tails beyond the tolerance
+	# not amplify the Fock truncation tails beyond the tolerance; two-mode cutoff as in
+	# the Keldysh testset
 	cases = ((ComplexF64[1.2;;], 40, [(2.0, 0.0), (2.0, 0.3)]),
-			 (ComplexF64[1.1 0.25; 0.25 1.9], 18, [(3.0, 0.0)]))
+			 (ComplexF64[1.1 0.25; 0.25 1.9], 12, [(3.0, 0.0)]))
 	for (h, d, βμs) in cases
 		L = size(h, 1)
 		for (β, μ) in βμs
@@ -255,8 +263,9 @@ end
 			ctx = _boson_fock_ctx(h, d; β=β, μ=μ)
 			for i in 1:min(L, 2), j in unique((i, min(L, i % L + 1)))
 				gfs = freebosons_kadanoff_gfs(h, ts, τs, i, j; β=β, μ=μ)
-				Wg(t) = _wightman(ctx, i, j, t)[1]
-				Wl(t) = _wightman(ctx, i, j, t)[2]
+				W = _wightman_cache(ctx, i, j)
+				Wg(t) = W(t)[1]
+				Wl(t) = W(t)[2]
 				G₊₋ = [-im * Wl(ts[a] - ts[b]) for a in 1:Nt, b in 1:Nt]
 				G₋₊ = [-im * Wg(ts[a] - ts[b]) for a in 1:Nt, b in 1:Nt]
 				G₊τ = [-im * _corr(ctx.ρ, ctx.Ut(ts[a]) * ctx.cs[i] * ctx.Udt(ts[a]),

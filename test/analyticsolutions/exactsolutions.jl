@@ -71,7 +71,10 @@ end
 	for spec in (spectrum_func(),)
 		b1 = bath(Fermion, spec, β=β, μ=0.)
 		b2 = discretebath(b1, δw=dw)
-		gf1 = [toulouse_Gt(b1, tj, ϵ_d = ϵ_d, wmax=100) for tj in ts]
+		# δ = 1e-6 rather than the default 1e-8: the bath is a sum of δ peaks, so the integrand
+		# consists of Lorentzians as wide as δ. The asserted quantity below is 4.2e-3 for both
+		# (it is set by the discretisation δw); the reference itself moves by 2e-8
+		gf1 = [toulouse_Gt(b1, tj, ϵ_d = ϵ_d, wmax=100, δ=1.0e-6) for tj in ts]
 		gf2 = toulouse_Gt(Toulouse(b2, ϵ_d = ϵ_d), ts)
 		@test norm(gf1 - gf2) / norm(gf1) < rtol
 
@@ -140,9 +143,11 @@ end
 		spec = semicircular(t)
 		bath = fermionicbath(spec, β=1.0, μ=μ)
 		g1 = [fermionic_toulouse_Gt_semicircular(τ; ϵ_d=ϵ_d, μ=μ, t=t) for τ in τs]
-		g2 = [toulouse_Gt(bath, τ; ϵ_d=ϵ_d) for τ in τs]
-		# the generic reference carries finite-window/δ/quadrature errors (its
-		# quadgk must resolve the near-δ bound-state Lorentzians), hence 2e-2
+		# the generic reference carries finite-window/δ/quadrature errors, hence 2e-2. Its
+		# quadgk has to resolve the near-δ bound-state Lorentzians, so it is called with
+		# δ = 1e-6 rather than the default 1e-8: cheaper, and the reference moves by 2e-6
+		# only (the asserted quantity stays the same to three digits)
+		g2 = [toulouse_Gt(bath, τ; ϵ_d=ϵ_d, δ=1.0e-6) for τ in τs]
 		@test norm(g1 - g2) / norm(g2) < 2.0e-2
 	end
 

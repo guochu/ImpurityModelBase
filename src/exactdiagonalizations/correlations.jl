@@ -5,13 +5,27 @@
 # end
 
 """
-	correlation_2op_1t
-	compute <a(t)b> if revere=false and <a b(t)> if reverse=true
+	correlation_2op_1t(h, A, B, ρ, times, cache=eigencache(h); reverse=false)
+
+Two-operator one-time correlation of the Hermitian many-body Hamiltonian `h` in the
+state `ρ`, at each time in `times`: `⟨A(t)B⟩ = tr(e^{iht}·A·e^{-iht}·B·ρ)/tr(ρ)` for
+`reverse = false`, and `⟨AB(t)⟩ = tr(A·e^{iht}·B·e^{-iht}·ρ)/tr(ρ)` for `reverse = true`.
+
+The work is done in the eigenbasis of `h`: `cache` holds its eigendecomposition, each
+operator is transformed with two matrix products, and a time point then only costs
+elementwise operations, since the time dependence is the phase `exp(im·(λ_k − λ_l)·t)`.
 """
 function correlation_2op_1t(h::AbstractMatrix, A::AbstractMatrix, B::AbstractMatrix, ρ::AbstractMatrix, times::AbstractVector{<:Real}, 
 							cache::EigenCache=eigencache(h); reverse::Bool=false)
+	U, λs = cache.U, cache.λs
 	tr_ρ = tr(ρ)
-	return reverse ? [tr(A * timeevo(B, h, im*t, cache) * ρ) / tr_ρ  for t in times] : [tr(timeevo(A, h, im*t, cache) * B * ρ) / tr_ρ  for t in times]	
+	# the operator that evolves, and the time-independent factor it is contracted with
+	X, W = reverse ? (B, ρ * A) : (A, B * ρ)
+	M = (U' * X * U) .* transpose(U' * W * U)
+	return map(times) do t
+		e = exp.(im .* λs .* t)
+		sum(M .* (e * e')) / tr_ρ
+	end
 end
 
 """

@@ -39,6 +39,7 @@ println("------------------------------------")
 		i = 1
 
 		h1 = fermionoperator(ham)
+		cache1 = eigencache(h1)
 		a = fermionaoperator(num_sites(model), i)
 		adag = a'
 
@@ -50,8 +51,8 @@ println("------------------------------------")
 		cdm = separablecdm(model, normal_quadratic_obs(rho_sys))
 		@test normal_quadratic_obs(dm) ≈ cdm atol=atol
 
-		g1 = -im .* correlation_2op_1t(h1, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h1, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h1, a, adag, dm, ts, cache1, reverse = false)
+		l1 = im .* correlation_2op_1t(h1, adag, a, dm, ts, cache1, reverse = true)
 		
 		g2, l2 = freefermions_greater_lesser(h2, cdm, ts, i, i)
 
@@ -60,7 +61,6 @@ println("------------------------------------")
 
 
 		# currents
-		cache1 = eigencache(h1)
 		cache2 = eigencache(transpose(h2))
 
 		rho1 = timeevo(dm, h1, -im*t, cache1)
@@ -146,11 +146,15 @@ end
 	t = 1.8
 	ts = collect(0:δt:t)
 
-	for (L, ws, fs) in ((1, [-0.7, 0.4], [0.5, 0.6]), (2, [0.3], [0.5]))
+	# The full-Fock-space reference costs (2^N)³ per evolution step, and the BCS doubling
+	# makes the site count grow fast: with L = 1, two two-mode baths give N = 10 sites
+	# (1024-dimensional Fock space). The left bath keeps two modes and the right bath takes
+	# one, so N = 8 (256 dimensions); baths of different sizes are covered as well.
+	for (L, wsl, fsl, wsr, fsr) in ((1, [-0.7, 0.4], [0.5, 0.6], [0.3], [0.5]), (2, [0.3], [0.5], [0.3], [0.5]))
 		for T in (Float64, ComplexF64)
 			for Δ in (0.4, 0.2 + 0.3im)
-				lb = discretebcsbath(ws, fs; β=β, Δ=Δ)
-				rb = discretebcsbath(ws, fs; β=β, Δ=Δ)
+				lb = discretebcsbath(wsl, fsl; β=β, Δ=Δ)
+				rb = discretebcsbath(wsr, fsr; β=β, Δ=Δ)
 
 				hsys = random_hermitian(T, L)
 
@@ -163,6 +167,7 @@ end
 				@test cmatrix(ham) ≈ cmatrix(model) atol=atol
 
 				h1 = fermionoperator(ham)
+				cache1 = eigencache(h1)
 				a = fermionaoperator(N, 1)
 				adag = a'
 
@@ -174,8 +179,8 @@ end
 				@test generic_quadratic_obs(dm) ≈ cdm atol=atol
 
 				# equilibrium greater and lesser (normal and anomalous)
-				g1 = -im .* correlation_2op_1t(h1, a, adag, dm, ts, reverse = false)
-				l1 = im .* correlation_2op_1t(h1, adag, a, dm, ts, reverse = true)
+				g1 = -im .* correlation_2op_1t(h1, a, adag, dm, ts, cache1, reverse = false)
+				l1 = im .* correlation_2op_1t(h1, adag, a, dm, ts, cache1, reverse = true)
 				g2, l2 = freefermions_greater_lesser(cmatrix(ham), cdm, ts, 1, 1)
 				@test g1 ≈ g2 atol=atol
 				@test l1 ≈ l2 atol=atol
@@ -183,8 +188,8 @@ end
 				# anomalous (pair) correlation: the hole-branch copy of band 1 sits at site L+1
 				adag1 = fermionadagoperator(N, 1)
 				adag2 = fermionadagoperator(N, L+1)
-				g3 = -im .* correlation_2op_1t(h1, adag1, adag2, dm, ts, reverse = false)
-				l3 = im .* correlation_2op_1t(h1, adag2, adag1, dm, ts, reverse = true)
+				g3 = -im .* correlation_2op_1t(h1, adag1, adag2, dm, ts, cache1, reverse = false)
+				l3 = im .* correlation_2op_1t(h1, adag2, adag1, dm, ts, cache1, reverse = true)
 				g4, l4 = freefermions_greater_lesser(cmatrix(ham), cdm, ts, N+1, L+1)
 				@test g3 ≈ g4 atol=atol
 				@test l3 ≈ l4 atol=atol
@@ -199,14 +204,13 @@ end
 				cdm0 = separablecdm(model, normal_quadratic_obs(sysdm))
 				@test generic_quadratic_obs(dm0) ≈ cdm0 atol=atol
 
-				g1 = -im .* correlation_2op_1t(h1, a, adag, dm0, ts, reverse = false)
-				l1 = im .* correlation_2op_1t(h1, adag, a, dm0, ts, reverse = true)
+				g1 = -im .* correlation_2op_1t(h1, a, adag, dm0, ts, cache1, reverse = false)
+				l1 = im .* correlation_2op_1t(h1, adag, a, dm0, ts, cache1, reverse = true)
 				g2, l2 = freefermions_greater_lesser(cmatrix(ham), cdm0, ts, 1, 1)
 				@test g1 ≈ g2 atol=atol
 				@test l1 ≈ l2 atol=atol
 
 				# time evolution
-				cache1 = eigencache(h1)
 				cache2 = eigencache(transpose(cmatrix(model)))
 				rho1 = timeevo(dm0, h1, -im*t, cache1)
 				rho2_cdm = timeevo(cdm0, cache2.m, im*t, cache2)

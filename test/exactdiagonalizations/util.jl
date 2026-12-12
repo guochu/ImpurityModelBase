@@ -39,14 +39,43 @@ function random_hermitian(::Type{T}, L::Int) where {T<:Number}
 	return m + m'
 end
 
+# A Jordan-Wigner chain operator (a Kronecker product of factors with one nonzero per
+# column) has one nonzero per column itself; `rows[c]` and `vals[c]` hold the position and
+# value of that nonzero (rows = 1, vals = 0 for a vanishing column)
+struct _Chain
+	rows::Vector{Int}
+	vals::Vector{Float64}
+end
+
+function _Chain(op::AbstractMatrix)
+	d = size(op, 1)
+	rows, vals = ones(Int, d), zeros(Float64, d)
+	for c in 1:d, r in 1:d
+		x = op[r, c]
+		iszero(x) && continue
+		iszero(vals[c]) || throw(ArgumentError("more than one nonzero in a column"))
+		rows[c] = r
+		vals[c] = x
+	end
+	return _Chain(rows, vals)
+end
+
+# tr(X Y dm)/tr(dm) for chains X, Y: column m of XY has its single nonzero at row
+# X.rows[Y.rows[m]], with value X.vals[Y.rows[m]]·Y.vals[m]
+function _trace_chain_product(X::_Chain, Y::_Chain, dm::AbstractMatrix)
+	q = X.rows[Y.rows]
+	return dot(X.vals[Y.rows] .* Y.vals, dm[CartesianIndex.(eachindex(q), q)]) / tr(dm)
+end
+
 function normal_quadratic_obs(dm::AbstractMatrix)
 	L = round(Int, log2(size(dm, 1)))
 	obs = zeros(eltype(dm), L, L)
-	tr_dm = tr(dm)
+	# adaga(i, j) as fermionoperator builds it, cᵢ†cⱼ; forming the products densely would
+	# cost a d³ multiplication for every (i, j) pair
+	ads = [_Chain(fermionadagoperator(L, i)) for i in 1:L]
+	as = [_Chain(fermionaoperator(L, j)) for j in 1:L]
 	for i in 1:L, j in 1:L
-		t = adaga(i, j)
-		op = fermionoperator(L, t)
-		obs[i, j] = tr(op * dm) / tr_dm
+		obs[i, j] = _trace_chain_product(ads[i], as[j], dm)
 	end
 	return obs
 end
@@ -62,11 +91,10 @@ end
 function boson_normal_quadratic_obs(dm::AbstractMatrix; d::Int)
 	L = round(Int, log(d, size(dm, 1)))
 	obs = zeros(eltype(dm), L, L)
-	tr_dm = tr(dm)
+	ads = [_Chain(bosonadagoperator(L, i, d=d)) for i in 1:L]
+	as = [_Chain(bosonaoperator(L, j, d=d)) for j in 1:L]
 	for i in 1:L, j in 1:L
-		t = adaga(i, j)
-		op = bosonoperator(L, t, d=d)
-		obs[i, j] = tr(op * dm) / tr_dm
+		obs[i, j] = _trace_chain_product(ads[i], as[j], dm)
 	end
 	return obs
 end
@@ -74,23 +102,15 @@ end
 function generic_quadratic_obs(dm::AbstractMatrix)
 	L = round(Int, log2(size(dm, 1)))
 	obs = zeros(eltype(dm), L, L)
-	tr_dm = tr(dm)
-	for i in 1:L, j in 1:L
-		t = adaga(i, j)
-		op = fermionoperator(L, t)
-		obs[i, j] = tr(op * dm) / tr_dm
-	end
 	obs2 = zeros(eltype(dm), L, L)
 	obs3 = zeros(eltype(dm), L, L)
+	ads = [_Chain(fermionadagoperator(L, i)) for i in 1:L]
+	as = [_Chain(fermionaoperator(L, j)) for j in 1:L]
 	for i in 1:L, j in 1:L
-		t = adagadag(i, j)
-		op = fermionoperator(L, t)
-		obs2[i, j] = tr(op * dm) / tr_dm
-
-		t = aa(i, j)
-		op = fermionoperator(L, t)
-		obs3[i, j] = tr(op * dm) / tr_dm
-	end	
+		obs[i, j] = _trace_chain_product(ads[i], as[j], dm)      # cᵢ†cⱼ
+		obs2[i, j] = _trace_chain_product(ads[i], ads[j], dm)    # cᵢ†cⱼ†
+		obs3[i, j] = _trace_chain_product(as[i], as[j], dm)      # cᵢcⱼ
+	end
 	(obs2 ≈ obs3') || throw(ArgumentError("something wrong"))
 	return bcs_cdm(obs, obs2)	
 end
@@ -130,25 +150,32 @@ function boson(;d::Int=5)
 	return Dict("a"=>Aop(d),"adag"=>ADAGop(d), "n"=>_N, "n2"=>_N2)
 end
 
-# <e^τH A e^-τH B>
+# <e^τH A e^-τH B> in the thermal state at inverse temperature β, on 0:β/n:β
 function gf_imag(H, A, B, β::Real, n::Int)
 	δτ = β / n
 	τs = 0:δτ:β
-	λs, U = eigen(Hermitian(H))
-	ρ = U * Diagonal(exp.(-β .* λs)) * U'
-	tr_ρ = tr(ρ)
-	g(τ) = tr(U * Diagonal(exp.(τ .* λs)) * U' * A * U * Diagonal(exp.(-τ .* λs)) * U' * B * ρ) / tr_ρ
+	cache = eigencache(H)
+	U, λs = cache.U, cache.λs
+	# tr(e^{τλ} U'AU e^{-τλ} U'BU ρ) / tr ρ = Σₖₗ M[k,l] e^{(λ_k−λ_l)τ} with a time-independent M
+	M = (U' * A * U) .* transpose((U' * B * U) * Diagonal(exp.(-β .* λs) ./ sum(exp, -β .* λs)))
+	g(τ) = (f = exp.(λs .* τ); sum(M .* (f ./ f')))
 	return g.(τs)
 end
 
-# <e^iHt A e^-iHt B>
-function gf_real(H, A, B, β::Real, t::Real, n::Int, ρ=exp(-β*H))
+# <e^iHt A e^-iHt B> and <B e^iHt A e^-iHt>, on 0:t/n:t, for the state ρ (default: the
+# thermal state at inverse temperature β)
+function gf_real(H, A, B, β::Real, t::Real, n::Int, ρ=nothing)
 	δt = t / n
 	ts = 0:δt:t
-	λs, U = eigen(Hermitian(H))
-	# ρ = U * Diagonal(exp.(-β .* λs)) * U'
+	cache = eigencache(H)
+	U, λs = cache.U, cache.λs
+	ρ === nothing && (ρ = U * Diagonal(exp.(-β .* λs)) * U')
 	tr_ρ = tr(ρ)
-	gt(tj) = -im*tr(U * Diagonal(exp.(im*tj .* λs)) * U' * A * U * Diagonal(exp.(-im*tj .* λs)) * U' * B * ρ) / tr_ρ
-	ls(tj) = im*tr(B * U * Diagonal(exp.(im*tj .* λs)) * U' * A * U * Diagonal(exp.(-im*tj .* λs)) * U' * ρ) / tr_ρ
+	UA, UB, Uρ = U' * A * U, U' * B * U, U' * ρ * U
+	# as in gf_imag, with e^{i(λ_k−λ_l)t} and the two operator orders
+	M_gt = UA .* transpose(UB * Uρ)
+	M_ls = UA .* transpose(Uρ * UB)
+	gt(tj) = (e = exp.(im .* λs .* tj); -im * sum(M_gt .* (e * e')) / tr_ρ)
+	ls(tj) = (e = exp.(im .* λs .* tj); im * sum(M_ls .* (e * e')) / tr_ρ)
 	return gt.(ts), ls.(ts)
 end

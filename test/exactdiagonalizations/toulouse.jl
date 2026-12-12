@@ -29,6 +29,7 @@ println("------------------------------------")
 		@test cmatrix(ham) ≈ cmatrix(model) atol=atol
 
 		h = fermionoperator(ham)
+		cache = eigencache(h)
 		chemical = zero(h)
 		for i in 2:num_sites(model)
 			chemical .+= fermiondensityoperator(num_sites(model), i)
@@ -54,8 +55,8 @@ println("------------------------------------")
 		hh = hamiltonian(model, include_chemical=true)
 		dm = fermionicthermodm(hh, β=β)
 		@test dm ≈ thermodm(model) atol=atol
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 
 		cdm = fermionicthermocdm(eigencache(cmatrix(hh)), β=β)
 		@test cdm ≈ thermocdm(model) atol=atol
@@ -80,8 +81,8 @@ println("------------------------------------")
 		cdm = separablecdm(model)
 		@test normal_quadratic_obs(dm) ≈ cdm atol=atol
 
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 		
 		g2, l2 = toulouse_neq_greater_lesser(model, ts)	
 
@@ -244,7 +245,9 @@ end
 	t = 3.5
 	ts = collect(0:δt:t)
 
-	dw = 0.5
+	# the bosonic Fock space has d^num_sites dimensions: with δw = 1 the bath has two
+	# modes (64 dimensions), against the four modes (1024 dimensions) of δw = 0.5
+	dw = 1.0
 	d = 4
 
 	ϵ_d = 1.0
@@ -252,12 +255,13 @@ end
 	for μ in (-2.0, -3.0)
 		b = discretebath(bosonicbath(semicircular(t=1), β=β, μ=μ), δw=dw)
 		model = Toulouse(b, ϵ_d = ϵ_d)
-		@test num_sites(model) == 5
+		@test num_sites(model) == 3
 
 		ham = hamiltonian(model)
 		@test cmatrix(ham) ≈ cmatrix(model) atol=atol
 
 		h = bosonoperator(ham, d=d)
+		cache = eigencache(h)
 
 		a = bosonaoperator(num_sites(model), 1, d=d)
 		adag = a'
@@ -290,8 +294,8 @@ end
 		@test norm(g1 - g2) / norm(g2) < rtol
 
 		# equilibrium greater and lesser
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 
 		g3, l3 = toulouse_greater_lesser(model, ts)
 		@test norm(g1 - g3) / norm(g3) < rtol
@@ -302,8 +306,8 @@ end
 		cdm = separablecdm(model)
 		@test norm(boson_normal_quadratic_obs(dm, d=d) - cdm) / norm(cdm) < rtol
 
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 
 		g2, l2 = toulouse_neq_greater_lesser(model, ts)
 		@test norm(g1 - g2) / norm(g2) < rtol
@@ -351,8 +355,8 @@ end
 
 		dm = fermionicthermodm(ham, β=β)
 		@test dm ≈ thermodm(model) atol=atol
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 
 		cdm = fermionicthermocdm(eigencache(cmatrix(ham)), β=β)
 		@test cdm ≈ thermocdm(model) atol=atol
@@ -370,8 +374,8 @@ end
 		adag1 = fermionadagoperator(num_sites(ham), 1)
 		adag2 = fermionadagoperator(num_sites(ham), 2)
 
-		g4 = -im .* correlation_2op_1t(h, adag1, adag2, dm, ts, reverse = false)
-		l4 = im .* correlation_2op_1t(h, adag2, adag1, dm, ts, reverse = true)
+		g4 = -im .* correlation_2op_1t(h, adag1, adag2, dm, ts, cache, reverse = false)
+		l4 = im .* correlation_2op_1t(h, adag2, adag1, dm, ts, cache, reverse = true)
 
 		g5, l5 = freefermions_greater_lesser(cmatrix(ham), cdm, ts, num_sites(ham)+1, 2)
 
@@ -383,8 +387,8 @@ end
 		cdm = separablecdm(model)
 		@test generic_quadratic_obs(dm) ≈ cdm atol=atol
 
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 		
 		g2, l2 = toulouse_neq_greater_lesser(model, ts)	
 
@@ -427,6 +431,7 @@ end
 
 		h1 = h - μ * chemical
 		cache1 = eigencache(h1)
+		cache = eigencache(h)
 			
 		# Matsubara Green's function
 		g1 = correlation_2op_1τ(h1, a, adag, τs, cache1, β=β)
@@ -438,8 +443,8 @@ end
 		hh = hamiltonian(model, include_chemical=true)
 		dm = fermionicthermodm(hh, β=β)
 		@test dm ≈ thermodm(model) atol=atol
-		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, reverse = false)
-		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, reverse = true)
+		g1 = -im .* correlation_2op_1t(h, a, adag, dm, ts, cache, reverse = false)
+		l1 = im .* correlation_2op_1t(h, adag, a, dm, ts, cache, reverse = true)
 
 		cdm = fermionicthermocdm(eigencache(cmatrix(hh)), β=β)
 		g2, l2 = freefermions_greater_lesser(cmatrix(ham), cdm, ts, 1, 1)

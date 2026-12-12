@@ -38,8 +38,10 @@ end
 		@test norm(g1 - g1′) / norm(g1) < tol
 		@test norm(g2 - g2′) / norm(g2) < tol
 
-		d1 = -im .* correlation_2op_1t(H, a, adag, exp(-β * H), 0:δt:t, reverse = false)
-		d2 = im .* correlation_2op_1t(H, adag, a, exp(-β * H), 0:δt:t, reverse = true)
+		cache = eigencache(H)
+		ρ = cache.U * Diagonal(exp.(-β .* cache.λs)) * cache.U'
+		d1 = -im .* correlation_2op_1t(H, a, adag, ρ, 0:δt:t, cache, reverse = false)
+		d2 = im .* correlation_2op_1t(H, adag, a, ρ, 0:δt:t, cache, reverse = true)
 
 		@test norm(g1 - d1) / norm(g1) < tol
 		@test norm(g2 - d2) / norm(g2) < tol		
@@ -57,14 +59,16 @@ end
 	d = 100
 	# ρ_0 = Diagonal([P(|0⟩), P(|1⟩)])
 	for ϵ_d in (-0.5, 0., 0.7)
+		# the Fock-space Hamiltonian and its eigenbasis do not depend on ρ_0
+		H, a, adag = noninteracting_operators(ϵ_d, ω₀=1, α=0.5, d=d)
+		cache = eigencache(H)
 		for ρ_0 in (Diagonal([1.0, 0.0]), Diagonal([0.0, 1.0]), Diagonal([0.4, 0.6]))
 			g1 = [independentbosons_greater(spectrum_func(), tj, ρ_0, β=β, ϵ_d=-ϵ_d) for tj in 0:δt:t]
 			g2 = [independentbosons_lesser(spectrum_func(), tj, ρ_0, β=β, ϵ_d=-ϵ_d) for tj in 0:δt:t]
 
-			H, a, adag = noninteracting_operators(ϵ_d, ω₀=1, α=0.5, d=d)
 			ρ = prod_state(ρ_0, 1, β, d)
-			d1 = -im .* correlation_2op_1t(H, a, adag, ρ, 0:δt:t, reverse = false)
-			d2 = im .* correlation_2op_1t(H, adag, a, ρ, 0:δt:t, reverse = true)
+			d1 = -im .* correlation_2op_1t(H, a, adag, ρ, 0:δt:t, cache, reverse = false)
+			d2 = im .* correlation_2op_1t(H, adag, a, ρ, 0:δt:t, cache, reverse = true)
 
 			@test norm(g1 - d1) / max(norm(g1), eps()) < tol
 			@test norm(g2 - d2) / max(norm(g2), eps()) < tol
@@ -89,9 +93,10 @@ end
 		g2 = [independentbosons_lesser(spectrum_func(), tj, ρ_0, β=β, ϵ_d=-ϵ_d) for tj in 0:δt:t]
 
 		H, a, adag = noninteracting_operators(ϵ_d, ω₀=1, α=0.5, d=d)
+		cache = eigencache(H)
 		ρ = prod_state(ρ_0, 1, β, d)
-		d1 = -im .* correlation_2op_1t(H, a, adag, ρ, 0:δt:t, reverse = false)
-		d2 = im .* correlation_2op_1t(H, adag, a, ρ, 0:δt:t, reverse = true)
+		d1 = -im .* correlation_2op_1t(H, a, adag, ρ, 0:δt:t, cache, reverse = false)
+		d2 = im .* correlation_2op_1t(H, adag, a, ρ, 0:δt:t, cache, reverse = true)
 
 		@test norm(g1 - d1) / max(norm(g1), eps()) < tol
 		@test norm(g2 - d2) / max(norm(g2), eps()) < tol
