@@ -65,7 +65,11 @@ end
 	for β in (10., Inf)
 		for ϵ_d in (-0.5, 0., 0.7)
 
-			g1 = [holstein_Gt(spec, tj, β=β, ϵ_d=-ϵ_d, g=sqrt(α₀), ω=ω₀, wmax=4.0, maxiter=6) for tj in 0:δt:t]
+			# δ = 1e-6 rather than the default 1e-8: with δ peaks in the spectrum the integrand
+			# of holstein_Gt consists of Lorentzians as wide as δ, and at ϵ_d = 0 the default
+			# makes quadgk grind for ~20 s at t = 0 and 0.1. The deviation from ED below is set
+			# by maxiter and wmax and is the same for both δ.
+			g1 = [holstein_Gt(spec, tj, β=β, ϵ_d=-ϵ_d, g=sqrt(α₀), ω=ω₀, wmax=4.0, maxiter=6, δ=1.0e-6) for tj in 0:δt:t]
 
 			g1′, g2′ = holstein_neq(ϵ_d, β=β, t=t, N=N, ω₀=ω₀, α₀=α₀, ω₁=ω₁, α₁=α₁, d=8)
 
@@ -74,6 +78,90 @@ end
 		end
 	end
 
+end
+
+# ---------------------------------------------------------------------------
+# zero temperature, frequency domain: the continued fraction is the exact
+# addition propagator -iθ(t)⟨d(t)d†⟩ of the full Hamiltonian for the initial
+# state "impurity empty, phonon vacuum, bath modes empty" (the scope stated in
+# holstein_Gt). The reference is a full-Fock-space ED (2^(M+1) fermion states
+# times d phonon levels) that assumes no sector or chain structure. Unlike
+# holstein_Gt, holstein_Gw is the continued fraction evaluated directly, with
+# no numerical integration in between, so the comparison reaches round-off.
+# ---------------------------------------------------------------------------
+function holstein_ed_poles(ϵ_d, ω₀, g, bath::Vector{<:Tuple{Real,Real}}, d::Int)
+	# `bath` holds the pairs (εₖ, Vₖ). Jordan-Wigner order: impurity mode first,
+	# then the bath modes; the phonon (d levels) is the last Kronecker factor.
+	s = spin_half_matrices()
+	L = length(bath) + 1
+	I2 = one(s["n"])
+	Z = -s["z"]
+	a = [kron([j == i ? s["-"] : (j < i ? Z : I2) for j in 1:L]...) for i in 1:L]
+	n = [x' * x for x in a]
+	Hel = ϵ_d * n[1]
+	for (k, (ε, V)) in enumerate(bath)
+		Hel .+= ε * n[k+1] .+ V * (a[1]' * a[k+1] .+ a[k+1]' * a[1])
+	end
+	ph = boson(d=d)
+	H = kron(Hel, one(ph["n"])) .+ kron(one(Hel), ω₀ * ph["n"]) .+ g * kron(n[1], ph["adag"] .+ ph["a"])
+	λ, U = eigen(Hermitian(H))
+	# d†|vacuum⟩ = |impurity occupied, bath empty, no phonons⟩
+	v = zeros(2^L * d)
+	v[2^(L - 1) * d + 1] = 1.0
+	return λ, abs2.(U' * v)
+end
+
+# Discrepancy of holstein_Gw from the ED on the grid `ws`:
+#   1. largest absolute deviation in units of the highest ED Lorentzian max(w)/δ,
+#   2. largest relative deviation on the points where |G| exceeds 10⁻² of its maximum.
+# The relative measure is restricted to the peaks: the weak high-phonon satellites
+# sit next to the maxiter wall and are displaced by the truncation, so a relative
+# deviation where G itself is small measures that truncation, not the formula.
+function holstein_cfe_vs_ed(ws, ϵ_d, ω₀, g, bath; d::Int, maxiter::Int, δ::Real)
+	λ, w = holstein_ed_poles(ϵ_d, ω₀, g, bath, d)
+	spec = length(bath) == 1 ? DiracDelta(bath[1][1]; α=bath[1][2]^2) :
+		DiscreteSpectrum([ε for (ε, _) in bath], [V^2 for (_, V) in bath])
+	Ged = [sum(w ./ (ϵ + im * δ .- λ)) for ϵ in ws]
+	Gan = [holstein_Gw(spec, ϵ; g=g, ω=ω₀, ϵ_d=ϵ_d, β=Inf, δ=δ, maxiter=maxiter) for ϵ in ws]
+	Δ = abs.(Gan .- Ged)
+	mask = abs.(Ged) .> 1.0e-2 * maximum(abs, Ged)
+	return maximum(Δ) * δ / maximum(w), maximum(Δ[mask] ./ abs.(Ged[mask])), sum(w)
+end
+
+@testset "Holstein model: zero temperature vs ED (frequency domain)" begin
+	rtol = 1.0e-10
+	δ = 1.0e-3
+	ws = collect(range(-6.0, 6.0; length=401))
+
+	# guard for the reference itself: at g = 0 the single-mode case has the closed form
+	# (z − ε₁)/[(z − ϵ_d)(z − ε₁) − V₁²]
+	ε₁, V₁ = 1.2, sqrt(0.7)
+	z = 0.37 + im * δ
+	λ, w = holstein_ed_poles(0.3, 0.8, 0.0, [(ε₁, V₁)], 6)
+	@test sum(w ./ (z .- λ)) ≈ (z - ε₁) / ((z - 0.3) * (z - ε₁) - V₁^2) rtol = 1.0e-12
+	@test sum(w) ≈ 1 atol = 1.0e-14
+
+	# (ϵ_d, ω₀, g, [(εₖ, Vₖ)...], phonon levels of the ED, maxiter), α² = g²/ω₀²
+	cases = [
+		(-0.7, 0.8, sqrt(0.5), [(1.2, sqrt(0.7))], 40, 24),
+		(0.0, 0.8, sqrt(0.5), [(1.2, sqrt(0.7))], 40, 24),
+		(0.5, 0.8, sqrt(0.5), [(1.2, sqrt(0.7))], 40, 24),
+		# lowest polaron level ϵ_d − g²/ω₀ = 0.2 resonant with the bath mode, α² = 1
+		(1.2, 1.0, 1.0, [(0.2, 0.8)], 50, 48),
+		# strong coupling, α² = 4
+		(0.3, 1.0, 2.0, [(0.5, 0.6)], 60, 56),
+		# two bath modes
+		(0.0, 0.8, sqrt(0.5), [(0.3, sqrt(0.5)), (1.2, sqrt(0.7))], 40, 24),
+		(0.5, 0.8, sqrt(0.5), [(0.3, sqrt(0.5)), (1.2, sqrt(0.7))], 40, 24),
+		# two degenerate bath modes
+		(-0.4, 1.0, 1.0, [(1.0, sqrt(0.3)), (1.0, sqrt(0.5))], 50, 48),
+	]
+	for (ϵ_d, ω₀, g, bath, d, maxiter) in cases
+		dev_abs, dev_rel, wsum = holstein_cfe_vs_ed(ws, ϵ_d, ω₀, g, bath; d=d, maxiter=maxiter, δ=δ)
+		@test wsum ≈ 1 atol = 1.0e-12
+		@test dev_abs < rtol
+		@test dev_rel < rtol
+	end
 end
 
 # ---------------------------------------------------------------------------
